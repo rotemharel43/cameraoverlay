@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>שקיפות מצלמה</title>
+<link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<style>
+  :root{
+    --bg:#0b0b0d;
+    --panel:#15151a;
+    --accent:#3b82f6;
+    --accent2:#22c55e;
+    --danger:#ef4444;
+    --text:#f5f5f7;
+    --muted:#9a9aa5;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none;}
+  html,body{
+    margin:0; padding:0; height:100%; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    overflow:hidden; overscroll-behavior:none;
+  }
+  #app{
+    position:fixed; inset:0; display:flex; flex-direction:column;
+    padding-top:env(safe-area-inset-top); padding-bottom:env(safe-area-inset-bottom);
+  }
+  #stage{
+    position:relative; flex:1; overflow:hidden; background:#000;
+    touch-action:none;
+  }
+  #camera{
+    position:absolute; inset:0; width:100%; height:100%; object-fit:cover;
+  }
+  #overlayWrap{
+    position:absolute; top:50%; left:50%; pointer-events:none;
+    will-change:transform; transform-origin:center center;
+  }
+  #overlayImg{
+    display:block; max-width:none;
+    -webkit-user-drag:none;
+  }
+  #placeholder{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    flex-direction:column; gap:14px; color:var(--muted); text-align:center; padding:30px;
+    pointer-events:none;
+  }
+  #placeholder svg{opacity:.5}
+  #canvasOut{display:none;}
+
+  /* Top bar */
+  #topbar{
+    position:absolute; top:env(safe-area-inset-top); left:0; right:0;
+    display:flex; justify-content:space-between; align-items:center;
+    padding:12px 14px; z-index:5;
+  }
+  .pill{
+    background:rgba(20,20,24,0.55); backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,0.08);
+    border-radius:20px; padding:8px 14px; font-size:13px; color:var(--text);
+    display:flex; align-items:center; gap:6px;
+  }
+  .iconBtn{
+    width:42px; height:42px; border-radius:50%;
+    background:rgba(20,20,24,0.55); backdrop-filter:blur(10px);
+    border:1px solid rgba(255,255,255,0.08);
+    display:flex; align-items:center; justify-content:center;
+    color:var(--text); font-size:18px;
+  }
+  .iconBtn.active{ background:var(--accent); border-color:var(--accent); }
+  .iconBtn:active{ transform:scale(0.92); }
+
+  /* Bottom controls */
+  #panel{
+    background:var(--panel); border-top:1px solid rgba(255,255,255,0.06);
+    padding:10px 16px 18px;
+    display:flex; flex-direction:column; gap:10px;
+  }
+  .sliderRow{ display:flex; align-items:center; gap:10px; }
+  .sliderRow label{ font-size:12px; color:var(--muted); width:56px; flex-shrink:0;}
+  input[type=range]{
+    flex:1; -webkit-appearance:none; height:4px; border-radius:2px;
+    background:#333; outline:none;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none; width:20px; height:20px; border-radius:50%;
+    background:var(--accent); border:2px solid #fff;
+  }
+  #valLabel{ width:38px; text-align:left; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums;}
+
+  #actions{
+    display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:4px;
+  }
+  .btn{
+    border:none; border-radius:14px; padding:11px 14px; font-size:13px; font-weight:600;
+    background:#26262d; color:var(--text); display:flex; align-items:center; gap:6px; justify-content:center;
+  }
+  .btn:active{ filter:brightness(1.3); }
+  .btn.secondary{ background:#26262d; }
+  .btn.lock.active{ background:var(--accent); }
+  #shutterWrap{ flex:0 0 auto; display:flex; flex-direction:column; align-items:center; gap:4px;}
+  #shutter{
+    width:70px; height:70px; border-radius:50%; background:#fff; border:4px solid #555;
+    display:flex; align-items:center; justify-content:center;
+  }
+  #shutter:active{ transform:scale(0.93); }
+  #shutter::after{ content:''; width:58px; height:58px; border-radius:50%; background:#fff; }
+
+  #hint{ font-size:11px; color:var(--muted); text-align:center; padding-top:2px;}
+
+  /* flash for capture */
+  #flash{
+    position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; z-index:20;
+  }
+
+  /* preview after capture */
+  #previewOverlay{
+    position:fixed; inset:0; background:#000; display:none; z-index:50;
+    flex-direction:column;
+  }
+  #previewOverlay.show{ display:flex; }
+  #previewImg{ flex:1; width:100%; object-fit:contain; background:#000;}
+  #previewActions{
+    display:flex; gap:12px; padding:16px; padding-bottom:calc(16px + env(safe-area-inset-bottom));
+    background:var(--panel);
+  }
+  #previewActions .btn{ flex:1; padding:14px;}
+
+  #toast{
+    position:fixed; bottom:90px; left:50%; transform:translateX(-50%);
+    background:rgba(20,20,24,0.9); color:#fff; padding:10px 18px; border-radius:20px;
+    font-size:13px; opacity:0; transition:opacity .25s; z-index:60; pointer-events:none;
+    backdrop-filter:blur(10px);
+  }
+  #toast.show{ opacity:1; }
+
+  #permScreen{
+    position:fixed; inset:0; background:var(--bg); z-index:100;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; padding:30px; gap:16px;
+  }
+  #permScreen h1{ font-size:20px; margin:0;}
+  #permScreen p{ color:var(--muted); font-size:14px; line-height:1.6; margin:0; max-width:300px;}
+  #permScreen .btn{ background:var(--accent); padding:14px 28px; font-size:15px; margin-top:8px;}
+</style>
+</head>
+<body>
+
+<div id="permScreen">
+  <h1>📷 שקיפות מצלמה</h1>
+  <p>האפליקציה צריכה גישה למצלמה כדי להציג שכבת רפרנס שקופה מעליה.</p>
+  <button class="btn" id="grantBtn">אפשר גישה למצלמה</button>
+  <p id="permError" style="color:var(--danger); display:none;"></p>
+</div>
+
+<div id="app">
+  <div id="stage">
+    <video id="camera" autoplay playsinline muted></video>
+
+    <div id="placeholder">
+      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>
+      </svg>
+      <div>בחר/י תמונת רפרנס מהגלריה כדי להתחיל</div>
+    </div>
+
+    <div id="overlayWrap">
+      <img id="overlayImg" draggable="false">
+    </div>
+
+    <div id="flash"></div>
+
+    <div id="topbar">
+      <div class="pill" id="zoomBadge">1.0x</div>
+      <div style="display:flex; gap:8px;">
+        <button class="iconBtn" id="lockBtnTop" title="נעל מיקום">🔓</button>
+        <button class="iconBtn" id="resetBtn" title="איפוס">↺</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="panel">
+    <div class="sliderRow">
+      <label>שקיפות</label>
+      <input type="range" id="opacitySlider" min="0" max="100" value="50">
+      <div id="valLabel">50%</div>
+    </div>
+
+    <div id="actions">
+      <button class="btn secondary" id="pickBtn">🖼️ תמונה</button>
+      <div id="shutterWrap">
+        <div id="shutter"></div>
+      </div>
+      <button class="btn secondary" id="flipBtn">🔄 מצלמה</button>
+    </div>
+    <div id="hint">גרירה = הזזה &nbsp;•&nbsp; שתי אצבעות = הגדלה וסיבוב</div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" style="display:none;">
+<canvas id="canvasOut"></canvas>
+
+<div id="previewOverlay">
+  <img id="previewImg">
+  <div id="previewActions">
+    <button class="btn secondary" id="retakeBtn">↺ צלם שוב</button>
+    <button class="btn" id="saveBtn" style="background:var(--accent2);">⬇️ שמור בגלריה</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function(){
+  const stage = document.getElementById('stage');
+  const video = document.getElementById('camera');
+  const overlayWrap = document.getElementById('overlayWrap');
+  const overlayImg = document.getElementById('overlayImg');
+  const placeholder = document.getElementById('placeholder');
+  const opacitySlider = document.getElementById('opacitySlider');
+  const valLabel = document.getElementById('valLabel');
+  const fileInput = document.getElementById('fileInput');
+  const pickBtn = document.getElementById('pickBtn');
+  const flipBtn = document.getElementById('flipBtn');
+  const shutter = document.getElementById('shutter');
+  const flash = document.getElementById('flash');
+  const lockBtnTop = document.getElementById('lockBtnTop');
+  const resetBtn = document.getElementById('resetBtn');
+  const zoomBadge = document.getElementById('zoomBadge');
+  const canvasOut = document.getElementById('canvasOut');
+  const toast = document.getElementById('toast');
+  const previewOverlay = document.getElementById('previewOverlay');
+  const previewImg = document.getElementById('previewImg');
+  const retakeBtn = document.getElementById('retakeBtn');
+  const saveBtn = document.getElementById('saveBtn');
+  const permScreen = document.getElementById('permScreen');
+  const grantBtn = document.getElementById('grantBtn');
+  const permError = document.getElementById('permError');
+
+  let facingMode = 'environment';
+  let stream = null;
+
+  // transform state
+  let state = { x:0, y:0, scale:1, rotate:0 };
+  let baseState = null; // for reset
+  let locked = false;
+  let hasImage = false;
+
+  function showToast(msg){
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(()=>toast.classList.remove('show'), 1600);
+  }
+
+  function applyTransform(){
+    overlayWrap.style.transform =
+      `translate(-50%,-50%) translate(${state.x}px, ${state.y}px) rotate(${state.rotate}deg) scale(${state.scale})`;
+    zoomBadge.textContent = state.scale.toFixed(1) + 'x';
+  }
+  applyTransform();
+
+  // ---- Camera ----
+  async function startCamera(){
+    try{
+      if(stream){ stream.getTracks().forEach(t=>t.stop()); }
+      stream = await navigator.mediaDevices.getUserMedia({
+        video:{ facingMode: facingMode, width:{ideal:1920}, height:{ideal:1080} },
+        audio:false
+      });
+      video.srcObject = stream;
+      permScreen.style.display = 'none';
+    }catch(err){
+      permError.style.display='block';
+      permError.textContent = 'לא ניתן לגשת למצלמה: ' + (err.message || err.name) + '. ודאי שאישרת הרשאת מצלמה בהגדרות Safari.';
+    }
+  }
+
+  grantBtn.addEventListener('click', startCamera);
+
+  flipBtn.addEventListener('click', ()=>{
+    facingMode = facingMode === 'environment' ? 'user' : 'environment';
+    startCamera();
+  });
+
+  // ---- Pick image ----
+  pickBtn.addEventListener('click', ()=> fileInput.click());
+  fileInput.addEventListener('change', (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const url = URL.createObjectURL(file);
+    overlayImg.onload = ()=>{
+      hasImage = true;
+      placeholder.style.display='none';
+      // fit image to ~70% of stage width initially
+      const stageW = stage.clientWidth;
+      const scaleFit = (stageW*0.7) / overlayImg.naturalWidth;
+      state = { x:0, y:0, scale:scaleFit, rotate:0 };
+      baseState = {...state};
+      applyTransform();
+    };
+    overlayImg.src = url;
+  });
+
+  // ---- Opacity ----
+  opacitySlider.addEventListener('input', ()=>{
+    const v = opacitySlider.value;
+    overlayImg.style.opacity = v/100;
+    valLabel.textContent = v+'%';
+  });
+  overlayImg.style.opacity = 0.5;
+
+  // ---- Lock / Reset ----
+  function setLocked(v){
+    locked = v;
+    lockBtnTop.classList.toggle('active', locked);
+    lockBtnTop.textContent = locked ? '🔒' : '🔓';
+  }
+  lockBtnTop.addEventListener('click', ()=> setLocked(!locked));
+
+  resetBtn.addEventListener('click', ()=>{
+    if(!baseState) return;
+    state = {...baseState};
+    applyTransform();
+    showToast('המיקום אופס');
+  });
+
+  // ---- Touch gestures: pan, pinch-zoom, rotate ----
+  let touchState = null;
+
+  function getTouchInfo(touches){
+    if(touches.length === 1){
+      return { mode:'pan', x: touches[0].clientX, y: touches[0].clientY };
+    } else if(touches.length >= 2){
+      const dx = touches[1].clientX - touches[0].clientX;
+      const dy = touches[1].clientY - touches[0].clientY;
+      const dist = Math.hypot(dx,dy);
+      const angle = Math.atan2(dy,dx) * 180/Math.PI;
+      const cx = (touches[0].clientX + touches[1].clientX)/2;
+      const cy = (touches[0].clientY + touches[1].clientY)/2;
+      return { mode:'pinch', dist, angle, cx, cy };
+    }
+  }
+
+  stage.addEventListener('touchstart', (e)=>{
+    if(locked || !hasImage) return;
+    const info = getTouchInfo(e.touches);
+    touchState = {
+      ...info,
+      startState: {...state}
+    };
+  }, {passive:true});
+
+  stage.addEventListener('touchmove', (e)=>{
+    if(locked || !hasImage || !touchState) return;
+    e.preventDefault();
+    const info = getTouchInfo(e.touches);
+    if(info.mode === 'pan' && touchState.mode === 'pan'){
+      const dx = info.x - touchState.x;
+      const dy = info.y - touchState.y;
+      state.x = touchState.startState.x + dx;
+      state.y = touchState.startState.y + dy;
+      applyTransform();
+    } else if(info.mode === 'pinch' && touchState.mode === 'pinch'){
+      const scaleRatio = info.dist / touchState.dist;
+      const angleDelta = info.angle - touchState.angle;
+      state.scale = Math.max(0.05, touchState.startState.scale * scaleRatio);
+      state.rotate = touchState.startState.rotate + angleDelta;
+      applyTransform();
+    }
+  }, {passive:false});
+
+  stage.addEventListener('touchend', (e)=>{
+    if(e.touches.length === 0){
+      touchState = null;
+    } else {
+      touchState = { ...getTouchInfo(e.touches), startState:{...state} };
+    }
+  });
+
+  // ---- Capture ----
+  shutter.addEventListener('click', ()=>{
+    if(!video.videoWidth){ showToast('המצלמה עוד לא מוכנה'); return; }
+    flash.style.transition='none';
+    flash.style.opacity='0.85';
+    requestAnimationFrame(()=>{
+      flash.style.transition='opacity .25s';
+      flash.style.opacity='0';
+    });
+
+    const vw = video.videoWidth, vh = video.videoHeight;
+    canvasOut.width = vw; canvasOut.height = vh;
+    const ctx = canvasOut.getContext('2d');
+    // mirror if front camera
+    if(facingMode === 'user'){
+      ctx.translate(vw,0); ctx.scale(-1,1);
+    }
+    ctx.drawImage(video, 0,0, vw, vh);
+
+    canvasOut.toBlob((blob)=>{
+      const url = URL.createObjectURL(blob);
+      previewImg.src = url;
+      previewOverlay.classList.add('show');
+      previewOverlay._blob = blob;
+    }, 'image/jpeg', 0.95);
+  });
+
+  retakeBtn.addEventListener('click', ()=>{
+    previewOverlay.classList.remove('show');
+  });
+
+  saveBtn.addEventListener('click', async ()=>{
+    const blob = previewOverlay._blob;
+    const file = new File([blob], 'photo-'+Date.now()+'.jpg', {type:'image/jpeg'});
+    if(navigator.canShare && navigator.canShare({files:[file]})){
+      try{
+        await navigator.share({ files:[file] });
+        showToast('נשמר!');
+      }catch(err){
+        if(err.name !== 'AbortError') fallbackDownload(blob);
+      }
+    } else {
+      fallbackDownload(blob);
+    }
+  });
+
+  function fallbackDownload(blob){
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'photo-'+Date.now()+'.jpg';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('התמונה הורדה');
+  }
+
+  // resize handling
+  window.addEventListener('resize', applyTransform);
+
+})();
+</script>
+</body>
+</html>
